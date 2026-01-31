@@ -34,3 +34,4 @@ build/
 # Database
 *.db
 *.sqlite3
+.vercel
