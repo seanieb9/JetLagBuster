@@ -28,19 +28,34 @@ from sqlalchemy import create_engine, Column, Integer, String, DateTime, Foreign
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship, Session
 
-settings = get_settings()
-
-DATABASE_URL = os.environ.get("DATABASE_URL", settings.database_url)
-if DATABASE_URL and DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
-
-engine = create_engine(DATABASE_URL) if DATABASE_URL else None
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine) if engine else None
 Base = declarative_base()
 
+# Lazy database connection to avoid issues at module load time
+_engine = None
+_SessionLocal = None
+
+def get_engine():
+    global _engine
+    if _engine is None:
+        database_url = os.environ.get("DATABASE_URL", "")
+        if database_url and database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql://", 1)
+        if database_url:
+            _engine = create_engine(database_url)
+    return _engine
+
+def get_session_local():
+    global _SessionLocal
+    if _SessionLocal is None:
+        engine = get_engine()
+        if engine:
+            _SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    return _SessionLocal
+
 def get_db():
+    SessionLocal = get_session_local()
     if not SessionLocal:
-        raise HTTPException(status_code=500, detail="Database not configured")
+        raise HTTPException(status_code=500, detail="Database not configured. Check DATABASE_URL environment variable.")
     db = SessionLocal()
     try:
         yield db
@@ -155,41 +170,43 @@ async def search_flight(flight_number: str) -> Optional[FlightSearchResponse]:
     api_key = os.environ.get("AVIATIONSTACK_API_KEY", "")
     if api_key:
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.get(
                     "http://api.aviationstack.com/v1/flights",
                     params={"access_key": api_key, "flight_iata": flight_number}
                 )
                 data = response.json()
-                if data.get("data"):
+                if data.get("data") and len(data["data"]) > 0:
                     flight = data["data"][0]
                     dep = flight.get("departure", {})
                     arr = flight.get("arrival", {})
-                    dep_tz = dep.get("timezone", AIRPORT_TIMEZONES.get(dep.get("iata", ""), "UTC"))
-                    arr_tz = arr.get("timezone", AIRPORT_TIMEZONES.get(arr.get("iata", ""), "UTC"))
+                    dep_tz = dep.get("timezone") or AIRPORT_TIMEZONES.get(dep.get("iata", ""), "UTC")
+                    arr_tz = arr.get("timezone") or AIRPORT_TIMEZONES.get(arr.get("iata", ""), "UTC")
 
                     # Parse local times and localize
-                    dep_str = dep.get("scheduled", "")[:19]
-                    arr_str = arr.get("scheduled", "")[:19]
-                    dep_naive = datetime.fromisoformat(dep_str)
-                    arr_naive = datetime.fromisoformat(arr_str)
-                    dep_time = pytz.timezone(dep_tz).localize(dep_naive)
-                    arr_time = pytz.timezone(arr_tz).localize(arr_naive)
+                    dep_str = (dep.get("scheduled") or "")[:19]
+                    arr_str = (arr.get("scheduled") or "")[:19]
+                    if dep_str and arr_str:
+                        dep_naive = datetime.fromisoformat(dep_str)
+                        arr_naive = datetime.fromisoformat(arr_str)
+                        dep_time = pytz.timezone(dep_tz).localize(dep_naive)
+                        arr_time = pytz.timezone(arr_tz).localize(arr_naive)
 
-                    return FlightSearchResponse(
-                        flight_number=flight.get("flight", {}).get("iata", ""),
-                        airline=flight.get("airline", {}).get("name", "Unknown"),
-                        origin_city=dep.get("airport", ""),
-                        origin_airport=dep.get("iata", ""),
-                        origin_timezone=dep_tz,
-                        destination_city=arr.get("airport", ""),
-                        destination_airport=arr.get("iata", ""),
-                        destination_timezone=arr_tz,
-                        departure_time=dep_time,
-                        arrival_time=arr_time,
-                        status=flight.get("flight_status"),
-                    )
-        except Exception:
+                        return FlightSearchResponse(
+                            flight_number=flight.get("flight", {}).get("iata", flight_number.upper()),
+                            airline=flight.get("airline", {}).get("name", "Unknown"),
+                            origin_city=dep.get("airport", ""),
+                            origin_airport=dep.get("iata", ""),
+                            origin_timezone=dep_tz,
+                            destination_city=arr.get("airport", ""),
+                            destination_airport=arr.get("iata", ""),
+                            destination_timezone=arr_tz,
+                            departure_time=dep_time,
+                            arrival_time=arr_time,
+                            status=flight.get("flight_status"),
+                        )
+        except Exception as e:
+            print(f"AviationStack API error: {e}")
             pass
 
     # Mock data fallback
