@@ -414,4 +414,8 @@ async def mark_complete(trip_id: int, item_id: int, db: Session = Depends(get_db
     return {"message": "Completed"}
 
 # Vercel serverless handler
-handler = Mangum(app, lifespan="off")
+# Export as 'handler' for Vercel Python runtime
+_mangum_handler = Mangum(app, lifespan="off")
+
+def handler(event, context):
+    return _mangum_handler(event, context)
