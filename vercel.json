@@ -3,13 +3,13 @@
   "buildCommand": "cd frontend && npm install && npm run build",
   "outputDirectory": "frontend/dist",
   "rewrites": [
+    { "source": "/api/test", "destination": "/api/test.py" },
     { "source": "/api/(.*)", "destination": "/api/index.py" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "functions": {
-    "api/index.py": {
-      "maxDuration": 30,
-      "runtime": "python3.9"
+    "api/*.py": {
+      "maxDuration": 30
     }
   }
 }
