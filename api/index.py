@@ -1,6 +1,5 @@
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from mangum import Mangum
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings
 from typing import Optional, List
@@ -413,9 +412,5 @@ async def mark_complete(trip_id: int, item_id: int, db: Session = Depends(get_db
     db.commit()
     return {"message": "Completed"}
 
-# Vercel serverless handler
-# Export as 'handler' for Vercel Python runtime
-_mangum_handler = Mangum(app, lifespan="off")
-
-def handler(event, context):
-    return _mangum_handler(event, context)
+# Vercel serverless handler - export the ASGI app directly
+# Vercel's Python runtime handles ASGI apps natively
